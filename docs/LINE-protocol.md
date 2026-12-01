@@ -406,3 +406,22 @@ chunks  = [salt(16), ciphertext‖tag(N+16), iv(12), senderKeyId(4BE), receiverK
 - [ ] logout 方法所在 service。
 
 > 以上結構供 Go client 實作;動態階段只抓真實封包 bytes 做離線對照,不用主帳號連線。
+
+## 5. 真實伺服器端到端驗證(已通過)
+
+用拋棄帳號的 token,Go client 直接打真實 LINE gateway 驗證整個 stack:
+
+- **實際 gateway**(從 `com_linecorp_legy_conn_info.json`):`legy-us.aws.line-apps.com:443`(http2/tls,主);`legy-backup.line-apps.com`(備)。`gw.line-apps.com` 是 GSLB 名稱、不直接解析。
+- **不需 LEGY X-LCS 握手**:純 HTTPS/HTTP2 POST Thrift Compact 到 `/S4` 即可(X-LCS 只是標頭加密最佳化)。
+- **認證**:`X-Line-Access` 要帶 **TokenV3 JWT accessToken**;legacy authToken(`uf…:…`)會回 Thrift exception `"Authentication Failed."`。
+- Header:`X-Line-Access: <JWT>`、`X-Line-Application: ANDROID\t<ver>\tAndroid OS\t<osver>`、`x-lal: <locale>`、`Content-Type: application/x-thrift`。
+
+### 實測結果
+```
+POST https://legy-us.aws.line-apps.com/S4   body = Compact(getProfile(syncReason:0))
+X-Line-Access = JWT  → HTTP 200, Thrift REPLY getProfile,
+                       Profile.mid = <SELF_MID>   ← Go 端完整解碼成功
+X-Line-Access = authToken(legacy) → Thrift EXCEPTION "Authentication Failed."
+```
+→ Go 的 Compact 編碼被真實 LINE 接受並處理、回傳正確 Profile;協定 stack 端到端通過。
+> 工具:`goclient/cmd/live-test`(token 由環境變數帶入,無硬編碼;僅對自己的拋棄帳號使用)。
