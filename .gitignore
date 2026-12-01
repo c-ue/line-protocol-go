@@ -1,0 +1,28 @@
+# Never commit copyrighted APK binaries
+*.apk
+*.dex
+*.so
+apk/
+libs/
+jadx-out/
+
+# Never commit live secrets / account credentials / raw captures
+throwaway-account.txt
+*secret*
+*credential*
+*.token
+captures/
+*raw*.log
+interactive-capture.log
+login-flow-plaintext.log
+line-capture*.log
+ssl-capture.log
+
+# Go build
+/goclient/**/*.test
+*.out
+vendor/
+
+# OS / editor
+.DS_Store
+*.swp

@@ -1,0 +1,24 @@
+>>> CALL findContactBySearchIdOrTicketV3
+    findContactBySearchIdOrTicketV3_args(request:FindContactBySearchIdOrTicketV3Request(identifier:<u1 searchId:<PEER_LINE_ID>>))
+<<< REPLY findContactBySearchIdOrTicketV3
+    findContactBySearchIdOrTicketV3_result(success:GetContactV3Response(targetUserMid:<PEER_MID>, userType:USER, targetProfileDetail:TargetProfileDetail(snapshotTimeMillis:1796148094658, profileName:<PEER_NAME>, picturePath:<PICTURE_PATH>, musicProfile:{"id":"<PEER_MID>-PROFILE_BGM-3d054991t177b0018","name":"此刻最好的都在身邊 (治愈版)","country":"TW","artistName":"項睿嫻","type":"mt","url":"https://music-tw.line.me/album/7941999?utm_source=LINE&utm_medium=BGM","imageUrl":"https://music-tw-img.line-apps.com/img/album/7941999","sid":"mpb"}, pictureStatus:0hO92QIPYUEBYPKA6SMtVvQXJtHnt4BhZed0pfdCt8GSV2HlJFM00Pdil9TXErG14TOx0KdSN_SSUmB19HVDoIF3pKK0N3GisDRhBbBHVoKXBFajwyMzgxEldsK24mQg4iSRkXMV9_J15fYwsadCoFM2toB3sgax8-aDQ, profileId:96VEfVaSTTd3MrDo5EnqVgVCZC1G_SLuTy5khSKfypDfXILJmkvUkrpqxl3ByOjK, hiddenFromList:false), friendDetail:<e2 notFriend:NotFriend()>, blockDetail:<b1 notBlocked:NotBlocked()>, recommendationDetail:<c4 notRecommended:NotRecommended()>, notificationSettingEntry:NotificationSettingEntry(notificationSetting:NotificationSetting(mute:false))), re:null, sfe:null, te:null, mdre:null)
+>>> CALL addFriendByMid
+    addFriendByMid_args(request:AddFriendByMidRequest(reqSeq:1005, userMid:<PEER_MID>, tracking:AddFriendTracking(reference:{"screen":"friendAdd:idSearch","spec":"native"}, trackingMeta:null, trackingMetaV2:<f searchId:AddMetaBySearchId(searchId:<PEER_LINE_ID>)>)))
+<<< REPLY addFriendByMid
+    addFriendByMid_result(success:AddFriendByMidResponse(), be:null, ce:null, te:null)
+>>> CALL findContactByPhoneV3
+    findContactByPhoneV3_args(request:FindContactByPhoneV3Request(phone:<PHONE>))
+<<< REPLY findContactByPhoneV3
+    findContactByPhoneV3_result(success:null, re:RejectedException(rejectionReason:NOT_FOUND), sfe:null, te:null, mdre:null)
+>>> CALL findContactByPhoneV3
+    findContactByPhoneV3_args(request:FindContactByPhoneV3Request(phone:<PHONE>))
+<<< REPLY findContactByPhoneV3
+    findContactByPhoneV3_result(success:null, re:RejectedException(rejectionReason:NOT_FOUND), sfe:null, te:null, mdre:null)
+>>> CALL findContactBySearchIdOrTicketV3
+    findContactBySearchIdOrTicketV3_args(request:FindContactBySearchIdOrTicketV3Request(identifier:<u1 ticket:<TICKET>>))
+<<< REPLY findContactBySearchIdOrTicketV3
+    findContactBySearchIdOrTicketV3_result(success:GetContactV3Response(targetUserMid:<PEER_MID>, userType:USER, targetProfileDetail:TargetProfileDetail(snapshotTimeMillis:1796148328897, profileName:<PEER_NAME>, picturePath:<PICTURE_PATH>, musicProfile:{"id":"<PEER_MID>-PROFILE_BGM-3d054991t177b0018","name":"此刻最好的都在身邊 (治愈版)","country":"TW","artistName":"項睿嫻","type":"mt","url":"https://music-tw.line.me/album/7941999?utm_source=LINE&utm_medium=BGM","imageUrl":"https://music-tw-img.line-apps.com/img/album/7941999","sid":"mpb"}, pictureStatus:0hO92QIPYUEBYPKA6SMtVvQXJtHnt4BhZed0pfdCt8GSV2HlJFM00Pdil9TXErG14TOx0KdSN_SSUmB19HVDoIF3pKK0N3GisDRhBbBHVoKXBFajwyMzgxEldsK24mQg4iSRkXMV9_J15fYwsadCoFM2toB3sgax8-aDQ, profileId:96VEfVaSTTd3MrDo5EnqVgVCZC1G_SLuTy5khSKfypDfXILJmkvUkrpqxl3ByOjK, hiddenFromList:false), friendDetail:<e2 user:UserFriendDetail(createdTime:1796148133763, hidden:false)>, blockDetail:<b1 notBlocked:NotBlocked()>, recommendationDetail:<c4 notRecommended:NotRecommended()>, notificationSettingEntry:NotificationSettingEntry(notificationSetting:NotificationSetting(mute:false))), re:null, sfe:null, te:null, mdre:null)
+>>> CALL findContactBySearchIdOrTicketV3
+    findContactBySearchIdOrTicketV3_args(request:FindContactBySearchIdOrTicketV3Request(identifier:<u1 ticket:<TICKET>>))
+<<< REPLY findContactBySearchIdOrTicketV3
+    findContactBySearchIdOrTicketV3_result(success:GetContactV3Response(targetUserMid:<PEER_MID>, userType:USER, targetProfileDetail:TargetProfileDetail(snapshotTimeMillis:1796148452406, profileName:<PEER_NAME>, picturePath:<PICTURE_PATH>, musicProfile:{"id":"<PEER_MID>-PROFILE_BGM-3d054991t177b0018","name":"此刻最好的都在身邊 (治愈版)","country":"TW","artistName":"項睿嫻","type":"mt","url":"https://music-tw.line.me/album/7941999?utm_source=LINE&utm_medium=BGM","imageUrl":"https://music-tw-img.line-apps.com/img/album/7941999","sid":"mpb"}, pictureStatus:0hO92QIPYUEBYPKA6SMtVvQXJtHnt4BhZed0pfdCt8GSV2HlJFM00Pdil9TXErG14TOx0KdSN_SSUmB19HVDoIF3pKK0N3GisDRhBbBHVoKXBFajwyMzgxEldsK24mQg4iSRkXMV9_J15fYwsadCoFM2toB3sgax8-aDQ, profileId:96VEfVaSTTd3MrDo5EnqVgVCZC1G_SLuTy5khSKfypDfXILJmkvUkrpqxl3ByOjK, hiddenFromList:false), friendDetail:<e2 user:UserFriendDetail(createdTime:1796148133763, hidden:false)>, blockDetail:<b1 notBlocked:NotBlocked()>, recommendationDetail:<c4 notRecommended:NotRecommended()>, notificationSettingEntry:NotificationSettingEntry(notificationSetting:NotificationSetting(mute:false))), re:null, sfe:null, te:null, mdre:null)

@@ -1,0 +1,21 @@
+[*] device: Android Emulator 5554
+[*] attached pid=5682
+[INFO] hooked org.apache.thrift.o b/a
+[INFO] hooked o98.c.write + jh8.d.flush
+[*] script loaded; capturing. Ctrl-C to stop.
+>>> CALL openSession
+    openSession_args(request:OpenSessionRequest(metaData:{}))
+<<< REPLY openSession
+    openSession_result(success:<AUTH_SESSION_ID>, e:null)
+>>> CALL getCountryInfo
+    getCountryInfo_args(authSessionId:<AUTH_SESSION_ID>, simCard:SimCard(countryCode:us, hni:310260, carrierName:T-Mobile))
+<<< REPLY getCountryInfo
+    getCountryInfo_result(success:GetCountryInfoResponse(countryCode:US, countryInEEA:false, countrySetOfEEA:[DE, NO, BE, FI, PT, BG, DK, LT, LU, HR, LV, FR, HU, SE, SI, SK, GB, IE, EE, MT, IS, GR, IT, ES, AT, CY, CZ, PL, LI, RO, NL]), e:null)
+>>> CALL lookupAvailableEap
+    lookupAvailableEap_args(request:LookupAvailableEapRequest(authSessionId:<AUTH_SESSION_ID>))
+<<< REPLY lookupAvailableEap
+    lookupAvailableEap_result(success:LookupAvailableEapResponse(availableEap:[APPLE, GOOGLE]), e:null)
+>>> CALL getPhoneVerifSupportedCountriesForMig
+    getPhoneVerifSupportedCountriesForMig_args(request:GetPhoneVerifSupportedCountriesForMigRequest(authSessionId:<AUTH_SESSION_ID>))
+<<< REPLY getPhoneVerifSupportedCountriesForMig
+    getPhoneVerifSupportedCountriesForMig_result(success:GetPhoneVerifSupportedCountriesForMigResponse(phoneVerifSupportedCountries:[TW, HK, TH, JP, KR]), e:null)

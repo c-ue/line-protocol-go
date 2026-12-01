@@ -1,0 +1,10 @@
+line-re-framework — independent reverse engineering of the LINE Android app
+protocol, for interoperability and security research.
+
+This project contains NO LINE source code or binaries. "LINE" is a trademark of
+LY Corporation; this project is not affiliated with or endorsed by it. Obtain the
+app from a device you control. Using a non-official client against LINE servers
+may violate LINE's Terms of Service — test only with disposable accounts you own.
+
+Original code and documentation in this repository are released by the author
+under the MIT License (see LICENSE).
