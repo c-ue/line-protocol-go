@@ -222,3 +222,133 @@ func head(b []byte) []byte {
 	}
 	return b
 }
+
+// --- generic reply decoding (M1) ---------------------------------------------
+
+// replyReader is any struct that can decode itself from a Compact protocol.
+type replyReader interface {
+	Read(ctx context.Context, p thrift.TProtocol) error
+}
+
+// callInto POSTs args and decodes the reply's success value (field 0) into out.
+// It returns a typed error for a Thrift EXCEPTION reply.
+func (c *Client) callInto(ctx context.Context, path, method string, args thriftStruct, out replyReader) error {
+	body, err := c.call(ctx, path, method, args)
+	if err != nil && len(body) == 0 {
+		return err
+	}
+	rbuf := thrift.NewTMemoryBuffer()
+	rbuf.Write(body)
+	rp := thrift.NewTCompactProtocolConf(rbuf, &thrift.TConfiguration{})
+	name, mtype, _, err := rp.ReadMessageBegin(ctx)
+	if err != nil {
+		return fmt.Errorf("line: reply not Thrift Compact (%v); head: %x", err, head(body))
+	}
+	if mtype == thrift.EXCEPTION {
+		return fmt.Errorf("line: server EXCEPTION on %s: %s", name, readException(ctx, rp))
+	}
+	if _, err := rp.ReadStructBegin(ctx); err != nil {
+		return err
+	}
+	_, ftyp, fid, err := rp.ReadFieldBegin(ctx)
+	if err != nil {
+		return err
+	}
+	if ftyp == thrift.STOP {
+		return nil // void / empty result
+	}
+	if fid != 0 {
+		// field 1+ on a non-exception reply is a declared exception struct.
+		return fmt.Errorf("line: %s returned exception field %d", name, fid)
+	}
+	return out.Read(ctx, rp)
+}
+
+// Sync calls TalkService.sync(SyncRequest) -> SyncResponse over /S4. It fetches
+// the next batch of operations since req.LastRevision. This is the receive side;
+// drive it in a loop (see ReceiveLoop) advancing LastRevision = max(op.Revision).
+func (c *Client) Sync(ctx context.Context, req *SyncRequest) (*SyncResponse, error) {
+	if req.Count == 0 {
+		req.Count = 100
+	}
+	out := &SyncResponse{}
+	if err := c.callInto(ctx, PathNormal, "sync", &syncArgs{Request: req}, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// syncArgs is sync(1: SyncRequest request).
+type syncArgs struct{ Request *SyncRequest }
+
+func (a *syncArgs) Write(ctx context.Context, p thrift.TProtocol) error {
+	if err := p.WriteStructBegin(ctx, "sync_args"); err != nil {
+		return err
+	}
+	w := fieldWriter{ctx: ctx, p: p}
+	w.structField(1, a.Request)
+	if w.err != nil {
+		return w.err
+	}
+	if err := p.WriteFieldStop(ctx); err != nil {
+		return err
+	}
+	return p.WriteStructEnd(ctx)
+}
+
+// CurrentRevision bootstraps the receive loop: a sync at revision 0 returns a
+// FullSyncResponse whose revision is the current global revision to resume from.
+func (c *Client) CurrentRevision(ctx context.Context) (int64, error) {
+	resp, err := c.Sync(ctx, &SyncRequest{LastRevision: 0, Count: 1})
+	if err != nil {
+		return 0, err
+	}
+	if resp.FullSyncResponse != nil {
+		return resp.FullSyncResponse.Revision, nil
+	}
+	// Already incremental: advance past any ops returned.
+	rev := int64(0)
+	if resp.OperationResponse != nil {
+		for _, op := range resp.OperationResponse.Operations {
+			if op.Revision > rev {
+				rev = op.Revision
+			}
+		}
+	}
+	return rev, nil
+}
+
+// ReceiveLoop polls sync from startRev and calls onOp for each operation,
+// advancing the revision. It returns when ctx is cancelled or sync errors.
+// NOTE: this uses /S4 (immediate); for a production long-hold receiver switch the
+// path to /P4 (70-min long-poll) — same request shape. Account-safety: run only
+// against a throwaway you own and do not also poll with the real app (contention).
+func (c *Client) ReceiveLoop(ctx context.Context, startRev int64, onOp func(*Operation)) error {
+	rev := startRev
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		resp, err := c.Sync(ctx, &SyncRequest{LastRevision: rev, Count: 100})
+		if err != nil {
+			return err
+		}
+		if resp.FullSyncResponse != nil {
+			rev = resp.FullSyncResponse.Revision
+			continue
+		}
+		if resp.OperationResponse == nil {
+			continue
+		}
+		for _, op := range resp.OperationResponse.Operations {
+			onOp(op)
+			if op.Revision > rev {
+				rev = op.Revision
+			}
+		}
+		if !resp.OperationResponse.HasMoreOps {
+			// No more right now; a /P4 implementation would long-hold here.
+			return nil
+		}
+	}
+}

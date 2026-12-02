@@ -516,7 +516,27 @@ func (r *OperationResponse) Read(ctx context.Context, p thrift.TProtocol) error 
 
 type SyncResponse struct {
 	OperationResponse *OperationResponse // 1
-	// 2 fullSyncResponse, 3 partialFullSyncResponse: skipped for now.
+	FullSyncResponse  *FullSyncResponse  // 2 (present when a full sync is required)
+	// 3 partialFullSyncResponse: skipped for now.
+}
+
+// FullSyncResponse (cb8) — returned when lastRevision is stale (e.g. 0). Field 2
+// carries the current global revision to resume incremental sync from.
+type FullSyncResponse struct {
+	Revision int64 // 2 — resume lastRevision from here
+}
+
+func (r *FullSyncResponse) Read(ctx context.Context, p thrift.TProtocol) error {
+	return readStruct(ctx, p, func(id int16, typ thrift.TType) (bool, error) {
+		var err error
+		switch id {
+		case 2:
+			r.Revision, err = p.ReadI64(ctx)
+		default:
+			return false, nil
+		}
+		return true, err
+	})
 }
 
 func (r *SyncResponse) Read(ctx context.Context, p thrift.TProtocol) error {
@@ -526,6 +546,9 @@ func (r *SyncResponse) Read(ctx context.Context, p thrift.TProtocol) error {
 		case 1:
 			r.OperationResponse = &OperationResponse{}
 			err = r.OperationResponse.Read(ctx, p)
+		case 2:
+			r.FullSyncResponse = &FullSyncResponse{}
+			err = r.FullSyncResponse.Read(ctx, p)
 		default:
 			return false, nil
 		}
