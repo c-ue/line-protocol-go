@@ -520,3 +520,61 @@ body (Thrift Compact, hex):
 Reproduce with `line.NewClient(accessToken).GetProfile(ctx)` — it returns `Profile.Mid`.
 If you get `Authentication Failed.`, you are sending the legacy `authToken`, not the
 TokenV3 `accessToken` (§5).
+
+---
+
+## 8. Send & receive messaging — end-to-end (M1, verified live)
+
+### 8.1 Receive: the sync bootstrap
+There is no `getLastOpRevision`/`fetchOps` in 26.11.0; use `sync` only.
+```
+sync(SyncRequest{ lastRevision: 0, count: 1 })
+  → SyncResponse{ 2: FullSyncResponse{ 2: i64 revision } }   // the current global revision
+then loop:
+sync(SyncRequest{ lastRevision: rev, count: 100 }) over /S4 (or /P4 to long-hold)
+  → OperationResponse{ 1: list<Operation>, 2: hasMoreOps }
+  rev = max(rev, op.revision); if hasMoreOps, sync again immediately.
+```
+`RECEIVE_MESSAGE(26)` / `SEND_MESSAGE(25)` ops carry `op.message`.
+
+### 8.2 E2EE identity (required for 1-on-1, incl. self)
+A reused-token client does not have the app's E2EE private key, so **register your
+own X25519 keypair** (side effect: adds a key to the account — throwaway only).
+```
+registerE2EEPublicKey(1: i32 reqSeq, 2: E2EEPublicKey{ 1: version=1, 4: keyData=<32B X25519 pub> })
+  → E2EEPublicKey{ 2: keyId }                 // keyId: server-assigned (server)
+negotiateE2EEPublicKey(2: string mid)
+  → E2EENegotiationResult{ 2: publicKey:E2EEPublicKey{keyId,keyData}, 3: specVersion=2, 1: allowedTypes:set<i32> }
+```
+| value | provenance | notes |
+|---|---|---|
+| your keyData | client-gen | 32-byte X25519 public key; the private key stays on the client (persist it — re-registering rotates keys and old messages become undecryptable). |
+| your keyId | server | returned by registerE2EEPublicKey; persist with the keypair. |
+| peer keyData/keyId | server | from negotiateE2EEPublicKey(peerMid). |
+
+### 8.3 Send an E2EE message (over /S4, no /C5 needed)
+```
+neg  = negotiateE2EEPublicKey(to)
+shared = X25519(myPriv, neg.publicKey.keyData)
+chunks = E2EE-v2-encrypt(JSON {"text":...}, shared, meta)     // §3.7; chunks=[salt,ct+tag,iv,sKeyId,rKeyId]
+sendMessage(seq, Message{
+   2: to, 3: toType=USER(0), 15: contentType=NONE(0),
+   18: contentMetadata={ "e2eeVersion":"2" },
+   20: chunks })                                              // NOTE: field 10 text MUST be omitted
+```
+**Hard-won rules (server exceptions):**
+- Omit the `text` field entirely when sending chunks, or you get `TalkException code=81 "message is not null"`.
+- 1-on-1 (incl. messaging your own mid) rejects plaintext: `code=82 "can not send using plain mode"` — E2EE is mandatory.
+- `/S4 sendMessage` accepts E2EE chunks directly; the `/C5`/`/ECA5` compact-opcode paths are not required for this.
+
+| chunk field | provenance | |
+|---|---|---|
+| `salt` (chunks[0], 16B) | client-gen | random per message |
+| `iv` (chunks[2], 12B) | client-gen | random per message |
+| `senderKeyId` (chunks[3], 4B BE) | server (your keyId) | from registerE2EEPublicKey |
+| `receiverKeyId` (chunks[4], 4B BE) | server (peer keyId) | from negotiateE2EEPublicKey |
+| `reqSeq`/`seq` | client-gen | increment from 1 |
+
+Verified live: `Client.SendE2EEMessage(ctx, to, text)` → the message returns via
+`Sync` as a `SEND_MESSAGE(25)` op whose `chunks` decrypt (with `DecryptSelf`/
+`DecryptE2EEMessage`) back to the original text.
