@@ -14,6 +14,7 @@ package line
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -251,7 +252,11 @@ func (c *Client) callInto(ctx context.Context, path, method string, args thriftS
 		return fmt.Errorf("line: reply not Thrift Compact (%v); head: %x", err, head(body))
 	}
 	if mtype == thrift.EXCEPTION {
-		return fmt.Errorf("line: server EXCEPTION on %s: %s", name, readException(ctx, rp))
+		msg := readException(ctx, rp)
+		if isAuthReason(msg) {
+			return fmt.Errorf("%w: %s", ErrAuth, msg)
+		}
+		return fmt.Errorf("line: server EXCEPTION on %s: %s", name, msg)
 	}
 	if _, err := rp.ReadStructBegin(ctx); err != nil {
 		return err
@@ -267,6 +272,9 @@ func (c *Client) callInto(ctx context.Context, path, method string, args thriftS
 		// field 1+ on a non-exception reply is a declared exception struct.
 		if ftyp == thrift.STRUCT {
 			code, reason := readTalkException(ctx, rp)
+			if isAuthReason(reason) {
+				return fmt.Errorf("%w: code=%d %s", ErrAuth, code, reason)
+			}
 			return fmt.Errorf("line: %s exception (field %d): code=%d %q", name, fid, code, reason)
 		}
 		return fmt.Errorf("line: %s returned exception field %d", name, fid)
@@ -603,4 +611,73 @@ func (c *Client) SetE2EEIdentity(priv, pub []byte, keyID int32) {
 // E2EEIdentity returns the client's current registered keypair + keyId.
 func (c *Client) E2EEIdentity() (priv, pub []byte, keyID int32) {
 	return c.e2eePriv, c.e2eePub, c.e2eeKeyID
+}
+
+// --- M2: resilient receive + auth errors -------------------------------------
+
+// ErrAuth is returned when the server rejects the token (re-auth/refresh needed).
+var ErrAuth = errors.New("line: authentication failed (token invalid or expired)")
+
+// ReceiveP4 is the production receiver: it long-polls /P4 (up to a ~70-min hold)
+// from startRev, dispatches each op to onOp, advances the revision, and
+// reconnects with capped exponential backoff on transport errors. It returns on
+// ctx cancellation or an unrecoverable auth error (ErrAuth). Account-safety:
+// throwaway accounts only; do not also poll the same account with the real app.
+func (c *Client) ReceiveP4(ctx context.Context, startRev int64, onOp func(*Operation)) error {
+	rev := startRev
+	backoff := time.Second
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		resp, err := c.syncPath(ctx, PathLongPoll, &SyncRequest{LastRevision: rev, Count: 100})
+		if err != nil {
+			if errors.Is(err, ErrAuth) {
+				return err // caller should refresh the token and restart
+			}
+			// transport hiccup / long-poll cut: back off and retry.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(backoff):
+			}
+			if backoff < 30*time.Second {
+				backoff *= 2
+			}
+			continue
+		}
+		backoff = time.Second // recovered
+		if resp.FullSyncResponse != nil {
+			rev = resp.FullSyncResponse.Revision
+			continue
+		}
+		if resp.OperationResponse == nil {
+			continue // empty hold expired; re-poll
+		}
+		for _, op := range resp.OperationResponse.Operations {
+			onOp(op)
+			if op.Revision > rev {
+				rev = op.Revision
+			}
+		}
+	}
+}
+
+// syncPath runs a sync against an explicit path (/S4 immediate or /P4 long-poll).
+func (c *Client) syncPath(ctx context.Context, path string, req *SyncRequest) (*SyncResponse, error) {
+	if req.Count == 0 {
+		req.Count = 100
+	}
+	out := &SyncResponse{}
+	if err := c.callInto(ctx, path, "sync", &syncArgs{Request: req}, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// isAuthReason reports whether a server message indicates an auth failure.
+func isAuthReason(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "authentication failed") || strings.Contains(s, "must refresh") ||
+		strings.Contains(s, "invalid token") || strings.Contains(s, "not authorized")
 }
