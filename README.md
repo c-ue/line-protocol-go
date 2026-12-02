@@ -70,7 +70,7 @@ access token (no extra root needed). Full details and account-safety notes in §
 
 - **Private lab repository** (`line-protocol-lab`): raw captures, un-sanitized
   notes, the APK binary, and the dynamic-analysis working set.
-  Private repo: https://github.com/c-ue/line-protocol-lab- (access on request).
+  Private repo: https://github.com/c-ue/line-protocol-lab (access on request).
 
 ## Legal & ethics
 
