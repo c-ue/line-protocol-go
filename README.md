@@ -22,6 +22,7 @@ static analysis + dynamic Frida capture of LINE **26.11.0**
 | `traffic-samples/` | **Sanitized** plaintext Thrift traces (all ids/tokens/PII redacted to placeholders). |
 | `tools/frida-hooks/` | The Frida tap used to capture plaintext (`thrift-tap.js` hooks `org.apache.thrift.o.b/a`; `run-tap.py` drives it). `thrift-fields.sh` dumps a struct's field IDs from decompiled sources. |
 | `apk-info/APK-INFO.md` | APK version, split SHA-256s, native-lib map, and how to obtain it yourself. **The APK binary is intentionally not included** (copyright). |
+| `ROADMAP.md` | Plan to fill all gaps (code + docs), risk-ordered. 中文:`ROADMAP.zh-TW.md`. |
 
 ## Protocol in one paragraph
 
