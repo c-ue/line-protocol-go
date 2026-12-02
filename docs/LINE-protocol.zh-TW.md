@@ -455,3 +455,59 @@ X-Line-Access = authToken(legacy) → Thrift EXCEPTION "Authentication Failed."
 - **移到 go framework 會重置帳號 / 遺失訊息?** 帳號不會重置(除非主動刪號)。1-on-1 聊天記錄是 E2EE、存各裝置本地、不在伺服器;重用 token / 次要登入 → 不遺失(新 client 只是看不到舊本地記錄);主裝置完整登入 → 登出舊裝置,舊訊息需「聊天記錄轉移 QR」才會帶走。
 - **可與現有帳號同時登入?** 可以(重用同一 token 為並行 session,已實測)。注意 `/P4` 長輪詢若兩邊搶同一 revision 串流會互搶事件。
 - **有平台綁定?** 程式本身純 Go、跨平台無綁定;但 token/session 綁 `did` + `ctype:ANDROID` + `cmode:PRIMARY`,重用 Android token 時 header 要宣告 ANDROID。
+
+---
+
+## 7. 實作 client — 參數來源與可複製範例(M0+)
+
+本節寫給**無流量紀錄、無 Frida** 的第三方。每個參數都標註怎麼取得。見 [ROADMAP.zh-TW.md](../ROADMAP.zh-TW.md)。
+
+### 7.1 來源模型
+每個欄位屬於:**const**(固定值)、**client-gen**(你產生,給規則/格式)、**server**(前一個呼叫回傳,標明呼叫)、**derive**(由其他值推導,給公式)。
+
+### 7.2 傳輸 header(每個 Thrift 請求)
+| header | 來源 | 值 / 規則 |
+|---|---|---|
+| `X-Line-Access` | server(登入/token 流程)或重用 | **TokenV3 JWT accessToken**(非 legacy `authToken`,後者會被回 `Authentication Failed.`)。 |
+| `X-Line-Application` | const(每個 build) | TAB 分隔 `clientType\tappVersion\tosName\tosVersion`,如 `ANDROID\t26.11.0\tAndroid OS\t15`。`clientType` 要對齊 token 的 `ctype`。 |
+| `x-lal` | client-gen | accept-language,如 `en_US`、`zh-Hant_TW`。 |
+| `Content-Type` | const | `application/x-thrift`。 |
+| `User-Agent` | const | `Line/<appVersion>`。 |
+| `Accept-Encoding` | const | `gzip, deflate`。 |
+
+`X-LCS`/`X-LHM`/`X-LPV` 對純 HTTPS/HTTP2 POST **非必要**(只是 LEGY header 加密最佳化,§5 已證)。
+
+### 7.3 身分值
+| 值 | 來源 | 說明 |
+|---|---|---|
+| `accessToken` | server / 重用 | JWT;payload 含 `ctype`(ANDROID)、`cmode`(PRIMARY)、`did`、`sub`(=mid)。base64url 解中段即見——**有 token 就有 `did` 和自己的 mid**。 |
+| `did`(device id) | client-gen(註冊時)/ 從 token 讀 | 註冊時產生一次、帳號綁定之;重用 token 時固定(`did` claim)。 |
+| `reqSeq` / 訊息 `seq` | client-gen | 每個 client 從 1 遞增的整數。 |
+| `mid` | server | 自己的 mid = token 的 `sub`;對方 mid 來自聯絡人查詢(§3.6)。 |
+
+### 7.4 可複製範例 — getProfile(只讀,M0 呼叫)
+```
+POST https://legy-us.aws.line-apps.com/S4
+X-Line-Access: <TokenV3 JWT accessToken>
+X-Line-Application: ANDROID<TAB>26.11.0<TAB>Android OS<TAB>15
+x-lal: en_US
+Content-Type: application/x-thrift
+User-Agent: Line/26.11.0
+
+body(Thrift Compact,hex):
+  8221010a67657450726f66696c65150000
+  ├ 82            protocol id 0x82
+  ├ 21            messageType=CALL(1) + version
+  ├ 01            seq = 1(reqSeq,client-gen)
+  ├ 0a            方法名長度 = 10
+  ├ 67...65       "getProfile"
+  ├ 15            field header:type I32,id delta +1 → field 1 = syncReason
+  ├ 00            zigzag varint 0 → syncReason = 0
+  └ 00            field STOP
+
+→ HTTP 200,Thrift Compact REPLY "getProfile":
+    getProfile_result{ 0: Profile }                 // field 0 = 成功結構
+    Profile{ 1: mid(string)=<你的 mid>, 22: displayName, ... }  // cb8/g7.java
+```
+用 `line.NewClient(accessToken).GetProfile(ctx)` 重現,回 `Profile.Mid`。若得
+`Authentication Failed.`,表示你送的是 legacy `authToken` 而非 TokenV3 `accessToken`(§5)。

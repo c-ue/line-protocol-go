@@ -1,13 +1,10 @@
 package line
 
-// transport.go documents the real-server HTTP transport for the LINE Thrift
-// endpoints. It is a SCAFFOLD ONLY.
+// transport.go holds low-level transport facts + an offline Encode() helper.
 //
-// !!! NOT WIRED !!!
-// Real-server calls are gated by the operator and are a separate future step.
-// Nothing here opens a socket: Do() deliberately refuses to send. Do not add a
-// live http.Post without the operator's explicit go-ahead — the whole analysis
-// so far is OFFLINE (static + captured traffic), by design.
+// The WIRED client now lives in client.go (Client.call does the real HTTPS POST).
+// Transport.Do() remains an inert stub kept for the offline validation harnesses;
+// new code should use Client. ACCOUNT SAFETY: throwaway accounts only (ROADMAP A1).
 //
 // Transport facts (from analysis/LINE-protocol.md):
 //   - Body: Apache Thrift Compact Protocol (protocol id 0x82) — exactly what

@@ -457,3 +457,66 @@ X-Line-Access = authToken(legacy) → Thrift EXCEPTION "Authentication Failed."
 - **Does moving to the Go framework reset the account / lose messages?** The account is not reset (unless you actively delete it). 1-on-1 chat history is E2EE, stored locally on each device, not on the server; token reuse / secondary login → no loss (the new client simply cannot see old local history); a full primary login → logs out the old device, and old messages need the "chat history transfer QR" to be carried over.
 - **Can it log in simultaneously with the existing account?** Yes (reusing the same token is a parallel session, verified). Note that if both sides poll the same `/P4` long-poll revision stream, they contend for events.
 - **Is there platform binding?** The code itself is pure Go, cross-platform, no binding; but the token/session is bound to `did` + `ctype:ANDROID` + `cmode:PRIMARY`, so when reusing an Android token the headers must declare ANDROID.
+
+---
+
+## 7. Implementing a client — parameter provenance & worked examples (M0+)
+
+This section is written for a third party with **no traffic capture and no Frida**.
+Every parameter is tagged with how to obtain it. See [ROADMAP.md](../ROADMAP.md).
+
+### 7.1 Provenance model
+Each field is one of:
+- **const** — a fixed value (given here).
+- **client-gen** — you generate it (rule/format given).
+- **server** — returned by a prior call (the call is named).
+- **derive** — computed from other values (formula given).
+
+### 7.2 Transport headers (every Thrift request)
+| header | provenance | value / rule |
+|---|---|---|
+| `X-Line-Access` | server (from a login/token flow) or reuse | the **TokenV3 JWT accessToken** (not the legacy `authToken`, which the gateway rejects with `Authentication Failed.`). See §5, §2-of-ROADMAP token flows. |
+| `X-Line-Application` | const (per build) | TAB-separated `clientType\tappVersion\tosName\tosVersion`, e.g. `ANDROID\t26.11.0\tAndroid OS\t15`. `clientType` must match the token's `ctype`. |
+| `x-lal` | client-gen | accept-language, e.g. `en_US`, `zh-Hant_TW`. |
+| `Content-Type` | const | `application/x-thrift`. |
+| `User-Agent` | const | `Line/<appVersion>`, e.g. `Line/26.11.0`. |
+| `Accept-Encoding` | const | `gzip, deflate`. |
+
+`X-LCS`/`X-LHM`/`X-LPV` are **not required** for a plain HTTPS/HTTP2 POST to the
+gateway (they are a LEGY header-encryption optimization). Confirmed in §5.
+
+### 7.3 Identity values
+| value | provenance | notes |
+|---|---|---|
+| `accessToken` | server / reuse | JWT; its payload carries `ctype` (ANDROID), `cmode` (PRIMARY), `did`, `sub`(=mid). base64url-decode the middle segment to read them — so **if you have the token you already have `did` and your mid**. |
+| `did` (device id) | client-gen (at registration) / read from token | a UDID string you generate once at registration and the account is then bound to; for a reused token it is fixed (the `did` claim). |
+| `reqSeq` / message `seq` | client-gen | a per-client integer you increment from 1. |
+| `mid` | server | your own mid is the token's `sub`; a peer's mid comes from a contact lookup (§3.6). |
+
+### 7.4 Worked example — getProfile (read-only, the M0 call)
+```
+POST https://legy-us.aws.line-apps.com/S4
+X-Line-Access: <TokenV3 JWT accessToken>
+X-Line-Application: ANDROID<TAB>26.11.0<TAB>Android OS<TAB>15
+x-lal: en_US
+Content-Type: application/x-thrift
+User-Agent: Line/26.11.0
+
+body (Thrift Compact, hex):
+  8221010a67657450726f66696c65150000
+  ├ 82            protocol id 0x82
+  ├ 21            messageType=CALL(1) + version
+  ├ 01            seq = 1 (reqSeq, client-gen)
+  ├ 0a            method name length = 10
+  ├ 67...65       "getProfile"
+  ├ 15            field header: type I32, id delta +1  → field 1 = syncReason
+  ├ 00            zigzag varint 0  → syncReason = 0
+  └ 00            field STOP
+
+→ HTTP 200, Thrift Compact REPLY "getProfile":
+    getProfile_result{ 0: Profile }        // field 0 = success struct
+    Profile{ 1: mid(string)=<your mid>, 22: displayName(string), ... }  // cb8/g7.java
+```
+Reproduce with `line.NewClient(accessToken).GetProfile(ctx)` — it returns `Profile.Mid`.
+If you get `Authentication Failed.`, you are sending the legacy `authToken`, not the
+TokenV3 `accessToken` (§5).
