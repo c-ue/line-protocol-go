@@ -136,7 +136,9 @@ func (m *Message) Write(ctx context.Context, p thrift.TProtocol) error {
 	if m.DeliveredTime != 0 {
 		w.i64(6, m.DeliveredTime)
 	}
-	w.str(10, m.Text)
+	if m.Text != "" {
+		w.str(10, m.Text)
+	}
 	w.boolean(14, m.HasContent)
 	w.i32(15, int32(m.ContentType))
 	if m.ContentPreview != nil {

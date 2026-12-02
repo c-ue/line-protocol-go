@@ -18,6 +18,9 @@ import (
 	"io"
 	"net/http"
 	"time"
+	"encoding/base64"
+	"encoding/json"
+	"strings"
 
 	"github.com/apache/thrift/lib/go/thrift"
 )
@@ -45,6 +48,9 @@ type Client struct {
 	DeviceID    string       // did — bound to the token; sent as X-Line-Mid is NOT this (see docs)
 	HTTP        *http.Client // override for timeouts/proxies
 	seq         int32        // client-incremented request sequence (reqSeq)
+	e2eePriv    []byte       // this client's registered E2EE private key (SetupE2EE)
+	e2eePub     []byte
+	e2eeKeyID   int32
 }
 
 // NewClient builds a client from an access token. Options tweak the rest.
@@ -259,6 +265,10 @@ func (c *Client) callInto(ctx context.Context, path, method string, args thriftS
 	}
 	if fid != 0 {
 		// field 1+ on a non-exception reply is a declared exception struct.
+		if ftyp == thrift.STRUCT {
+			code, reason := readTalkException(ctx, rp)
+			return fmt.Errorf("line: %s exception (field %d): code=%d %q", name, fid, code, reason)
+		}
 		return fmt.Errorf("line: %s returned exception field %d", name, fid)
 	}
 	return out.Read(ctx, rp)
@@ -351,4 +361,246 @@ func (c *Client) ReceiveLoop(ctx context.Context, startRev int64, onOp func(*Ope
 			return nil
 		}
 	}
+}
+
+// SendMessage sends a plaintext message to `to` (a mid) over /S4 and returns the
+// server's Message (with assigned id/createdTime). For 1-on-1 E2EE chats the text
+// must instead be encrypted into chunks (see SendE2EEMessage, M1 E2EE). Keep Memo
+// (self) and groups are NOT E2EE, so plaintext works there.
+// Account-safety: throwaway accounts only; test against Keep Memo first.
+func (c *Client) SendMessage(ctx context.Context, to, text string) (*Message, error) {
+	msg := &Message{To: to, ToType: MIDUser, Text: text, ContentType: ContentNone}
+	args := &SendMessageArgs{Seq: c.NextSeq(), Message: msg}
+	out := &Message{}
+	if err := c.callInto(ctx, PathNormal, "sendMessage", args, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// --- E2EE key management (M1) ------------------------------------------------
+
+// registerE2EEArgs: registerE2EEPublicKey(1: i32 reqSeq, 2: E2EEPublicKey publicKey).
+type registerE2EEArgs struct {
+	ReqSeq    int32
+	PublicKey *E2EEPublicKey
+}
+
+func (a *registerE2EEArgs) Write(ctx context.Context, p thrift.TProtocol) error {
+	if err := p.WriteStructBegin(ctx, "registerE2EEPublicKey_args"); err != nil {
+		return err
+	}
+	w := fieldWriter{ctx: ctx, p: p}
+	w.i32(1, a.ReqSeq)
+	w.structField(2, a.PublicKey)
+	if w.err != nil {
+		return w.err
+	}
+	if err := p.WriteFieldStop(ctx); err != nil {
+		return err
+	}
+	return p.WriteStructEnd(ctx)
+}
+
+// RegisterE2EEPublicKey registers an X25519 public key (32 bytes) for this account
+// and returns the registered key with its server-assigned keyId. Side effect: adds
+// an E2EE key to the account — throwaway accounts only.
+func (c *Client) RegisterE2EEPublicKey(ctx context.Context, pub []byte) (*E2EEPublicKey, error) {
+	args := &registerE2EEArgs{
+		ReqSeq:    c.NextSeq(),
+		PublicKey: &E2EEPublicKey{Version: 1, KeyData: pub},
+	}
+	out := &E2EEPublicKey{}
+	if err := c.callInto(ctx, PathNormal, "registerE2EEPublicKey", args, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// negotiateE2EEArgs: negotiateE2EEPublicKey(2: string mid).
+type negotiateE2EEArgs struct{ Mid string }
+
+func (a *negotiateE2EEArgs) Write(ctx context.Context, p thrift.TProtocol) error {
+	if err := p.WriteStructBegin(ctx, "negotiateE2EEPublicKey_args"); err != nil {
+		return err
+	}
+	w := fieldWriter{ctx: ctx, p: p}
+	w.str(2, a.Mid)
+	if w.err != nil {
+		return w.err
+	}
+	if err := p.WriteFieldStop(ctx); err != nil {
+		return err
+	}
+	return p.WriteStructEnd(ctx)
+}
+
+// NegotiateE2EEPublicKey fetches the peer's current E2EE public key + keyId.
+func (c *Client) NegotiateE2EEPublicKey(ctx context.Context, mid string) (*E2EENegotiationResult, error) {
+	out := &E2EENegotiationResult{}
+	if err := c.callInto(ctx, PathNormal, "negotiateE2EEPublicKey", &negotiateE2EEArgs{Mid: mid}, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// --- E2EE messaging (M1) -----------------------------------------------------
+
+// e2eeState holds this client's registered E2EE identity (set by SetupE2EE).
+type e2eeState struct {
+	priv  []byte
+	pub   []byte
+	keyID int32
+}
+
+var _ = e2eeState{}
+
+// SetupE2EE generates an X25519 keypair, registers it, and stores it on the
+// Client for subsequent E2EE sends. Returns the assigned keyId. Side effect:
+// registers an E2EE key on the account — throwaway accounts only.
+func (c *Client) SetupE2EE(ctx context.Context) (int32, error) {
+	priv, pub, err := GenerateE2EEKeyPair()
+	if err != nil {
+		return 0, err
+	}
+	reg, err := c.RegisterE2EEPublicKey(ctx, pub)
+	if err != nil {
+		return 0, err
+	}
+	c.e2eePriv, c.e2eePub, c.e2eeKeyID = priv, pub, reg.KeyID
+	return reg.KeyID, nil
+}
+
+// SelfMid returns the account's own mid from the access token's `sub` claim.
+func (c *Client) SelfMid() (string, error) { return jwtSub(c.AccessToken) }
+
+// SendE2EEMessage encrypts text for `to` and sends it as an E2EE message.
+// Requires SetupE2EE first. Tries /S4 sendMessage with chunks; 1-on-1 requires
+// this (plain text is rejected with "can not send using plain mode").
+func (c *Client) SendE2EEMessage(ctx context.Context, to, text string) (*Message, error) {
+	if c.e2eeKeyID == 0 {
+		return nil, fmt.Errorf("line: call SetupE2EE first")
+	}
+	self, err := c.SelfMid()
+	if err != nil {
+		return nil, err
+	}
+	neg, err := c.NegotiateE2EEPublicKey(ctx, to)
+	if err != nil {
+		return nil, err
+	}
+	if neg.PublicKey == nil {
+		return nil, fmt.Errorf("line: no E2EE public key for %s", to)
+	}
+	meta := E2EEMeta{
+		FromMid:       self,
+		ToMid:         to,
+		SenderKeyID:   c.e2eeKeyID,
+		ReceiverKeyID: neg.PublicKey.KeyID,
+		Version:       2,
+		ContentType:   0,
+	}
+	payload := []byte(fmt.Sprintf(`{"text":%q}`, text))
+	chunks, err := EncryptE2EEMessage(payload, c.e2eePriv, neg.PublicKey.KeyData, meta)
+	if err != nil {
+		return nil, err
+	}
+	msg := &Message{
+		To:              to,
+		ToType:          MIDUser,
+		ContentType:     ContentNone,
+		ContentMetadata: map[string]string{"e2eeVersion": "2", "e2eeFlag": "true"},
+		Chunks:          chunks,
+	}
+	args := &SendMessageArgs{Seq: c.NextSeq(), Message: msg}
+	out := &Message{}
+	if err := c.callInto(ctx, PathNormal, "sendMessage", args, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// jwtSub extracts the `sub` (mid) claim from a JWT without verifying the signature.
+func jwtSub(token string) (string, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return "", fmt.Errorf("line: not a JWT access token")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", err
+	}
+	var claims struct {
+		Aid string `json:"aid"` // TokenV3: the account id == the user's mid
+		Sub string `json:"sub"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", err
+	}
+	if claims.Aid != "" {
+		return claims.Aid, nil
+	}
+	if claims.Sub != "" {
+		return claims.Sub, nil
+	}
+	return "", fmt.Errorf("line: JWT has no aid/sub claim")
+}
+
+// DecryptSelf decrypts an incoming E2EE Message that was sent to this account by
+// this same client (self-chat / own key). meta from/to come from the message;
+// keyIds come from the chunks; it uses this client's registered keypair.
+func (c *Client) DecryptSelf(m *Message) ([]byte, error) {
+	if c.e2eeKeyID == 0 {
+		return nil, fmt.Errorf("line: call SetupE2EE first")
+	}
+	sKey, rKey, err := ChunkKeyIDs(m.Chunks)
+	if err != nil {
+		return nil, err
+	}
+	meta := E2EEMeta{
+		FromMid:       m.From,
+		ToMid:         m.To,
+		SenderKeyID:   sKey,
+		ReceiverKeyID: rKey,
+		Version:       2,
+		ContentType:   int32(m.ContentType),
+	}
+	// self: peer public key is our own registered public key.
+	return DecryptE2EEMessage(m.Chunks, c.e2eePriv, c.e2eePub, meta)
+}
+
+// readTalkException decodes a TalkException-like struct {1:i32 code, 2:string reason}.
+func readTalkException(ctx context.Context, p thrift.TProtocol) (int32, string) {
+	var code int32
+	var reason string
+	if _, err := p.ReadStructBegin(ctx); err != nil {
+		return 0, "<unreadable>"
+	}
+	for {
+		_, ft, fid, err := p.ReadFieldBegin(ctx)
+		if err != nil || ft == thrift.STOP {
+			break
+		}
+		switch {
+		case fid == 1 && ft == thrift.I32:
+			code, _ = p.ReadI32(ctx)
+		case ft == thrift.STRING && reason == "":
+			reason, _ = p.ReadString(ctx)
+		default:
+			_ = p.Skip(ctx, ft)
+		}
+		_ = p.ReadFieldEnd(ctx)
+	}
+	return code, reason
+}
+
+// SetE2EEIdentity sets a previously-registered E2EE keypair + keyId on the client
+// (so you register once and persist/reuse it instead of rotating keys each run).
+func (c *Client) SetE2EEIdentity(priv, pub []byte, keyID int32) {
+	c.e2eePriv, c.e2eePub, c.e2eeKeyID = priv, pub, keyID
+}
+
+// E2EEIdentity returns the client's current registered keypair + keyId.
+func (c *Client) E2EEIdentity() (priv, pub []byte, keyID int32) {
+	return c.e2eePriv, c.e2eePub, c.e2eeKeyID
 }
